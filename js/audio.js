@@ -1,9 +1,7 @@
-'use strict';
-
-let snd, muted = false;
+let muted = false;
 const MASTER_VOL = 0.5;
 
-(function initAudio() {
+export const snd = (function initAudio() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const master = ctx.createGain();
@@ -40,7 +38,7 @@ const MASTER_VOL = 0.5;
       osc.start(t); osc.stop(t + dur);
     }
 
-    snd = {
+    return {
       key:     () => mkNoise(3200, 0.035, 0.12),
       tick:    () => mkNoise(2000, 0.018, 0.065),
       hover:   () => mkTone(300 + Math.random()*180, 0.07, 0.09),
@@ -82,11 +80,11 @@ const MASTER_VOL = 0.5;
       },
     };
   } catch(e) {
-    snd = new Proxy({}, { get: () => () => {} });
+    return new Proxy({}, { get: () => () => {} });
   }
 })();
 
-function toggleMute() {
+export function toggleMute() {
   muted = !muted;
   snd.mute(muted);
   const el = document.getElementById('sound-toggle');

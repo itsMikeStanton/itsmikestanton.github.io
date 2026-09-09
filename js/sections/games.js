@@ -1,9 +1,7 @@
-'use strict';
-
 // ── GAMES SECTION ─────────────────────────────────────────────────────────────
 // Terminal-style section for now. Convert to type:'panel' when there's a
 // catalog to browse (see art.js for the panel shape).
-registerSection('GAMES', {
+export default {
   type: 'terminal',
   content: [
     ['bright', '[ GAMES ]'],
@@ -20,4 +18,4 @@ registerSection('GAMES', {
     null,
     ['bright', '  — projects coming soon —'],
   ],
-});
+};

@@ -1,23 +1,32 @@
-'use strict';
+import { view } from './state.js';
+import { snd } from './audio.js';
+import { rnd, SECTIONS } from './util.js';
+import { nav, navFocus, clearNav } from './nav.js';
+import { outputEl, promptSpan, inputDispEl, cursorEl, addLine, setIdle,
+         processQueue, animatedClear, newRun, isCurrent, currentGen } from './terminal.js';
+import { updateSidebarNav } from './sidebar.js';
+import { loadSection, openPanel } from './panel.js';
+import { runBoot } from './boot.js';
 
 // ── MENU / NAV ───────────────────────────────────────────────────────────────
-function addBackButton() {
+export function addBackButton() {
   if (outputEl.querySelector('.menu-back')) return;
   const btn = document.createElement('div');
   btn.className = 'menu-back';
   btn.textContent = '[ ↩ back ]';
-  btn.addEventListener('click', showMenu);
+  btn.addEventListener('click', () => showMenu());
   outputEl.appendChild(btn);
   outputEl.scrollTop = outputEl.scrollHeight;
 }
 
-function showMenu() {
-  if (!_fromHistory) history.pushState({view:'menu'}, '', '#menu');
-  _fromHistory = false;
-  menuMode = true;
-  currentSection = null;
-  if (hackTimer) { clearTimeout(hackTimer); hackTimer = null; }
-  hackQueue = [];
+export function showMenu(opts) {
+  newRun();
+  if (!(opts && opts.fromHistory)) history.pushState({view:'menu'}, '', '#menu');
+  view.menuMode = true;
+  view.currentSection = null;
+  if (view.hackTimer) { clearTimeout(view.hackTimer); view.hackTimer = null; }
+  view.hackQueue = [];
+  document.body.classList.remove('splash');
   outputEl.innerHTML = '';
 
   const wrap = document.createElement('div');
@@ -27,7 +36,7 @@ function showMenu() {
     item.className = 'menu-item';
     item.textContent = `[ ${name} ]`;
     item.addEventListener('click', () => openSection(name));
-    item.addEventListener('mouseenter', () => { if (snd) snd.hover(); navFocus(i); });
+    item.addEventListener('mouseenter', () => { snd.hover(); navFocus(i); });
     wrap.appendChild(item);
     if (i < SECTIONS.length - 1) {
       const conn = document.createElement('div');
@@ -43,8 +52,8 @@ function showMenu() {
 
   // keyboard nav — up/down through menu items
   clearNav();
-  navItems = Array.from(wrap.querySelectorAll('.menu-item'));
-  navCols  = 1;
+  nav.items = Array.from(wrap.querySelectorAll('.menu-item'));
+  nav.cols  = 1;
   navFocus(0);
 }
 
@@ -134,17 +143,18 @@ function getSectionBoot(name) {
   }
 }
 
-function openSection(name) {
-  if (!_fromHistory) history.pushState({view:'section', name}, '', '#' + name.toLowerCase());
-  _fromHistory = false;
-  currentSection = name;
-  if (hackTimer) { clearTimeout(hackTimer); hackTimer = null; }
-  hackQueue = [];
+export function openSection(name, opts) {
+  const gen = newRun();
+  if (!(opts && opts.fromHistory)) history.pushState({view:'section', name}, '', '#' + name.toLowerCase());
+  view.currentSection = name;
+  if (view.hackTimer) { clearTimeout(view.hackTimer); view.hackTimer = null; }
+  view.hackQueue = [];
   clearNav();
   updateSidebarNav();
 
   animatedClear(() => {
-    state = 'HACKING';
+    if (!isCurrent(gen)) return;
+    view.state = 'HACKING';
     promptSpan.textContent = '';
     inputDispEl.textContent = '';
     cursorEl.style.visibility = 'hidden';
@@ -153,24 +163,28 @@ function openSection(name) {
     let sectionDef = undefined;            // undefined = still loading
     loadSection(name, def => { sectionDef = def || null; });
 
-    getSectionBoot(name).forEach(l => hackQueue.push(l));
+    getSectionBoot(name).forEach(l => view.hackQueue.push(l));
 
     // wait for the file before rendering — boot usually covers it,
     // but if the network is slow we pulse until it lands
-    hackQueue.push({ type: 'callback', fn: function awaitSection() {
+    view.hackQueue.push({ type: 'callback', fn: function awaitSection() {
+      if (!isCurrent(gen)) return;
       if (sectionDef === undefined) {
         addLine('> awaiting data stream...', 'dim');
-        hackTimer = setTimeout(awaitSection, 140);
+        view.hackTimer = setTimeout(awaitSection, 140);
         return;
       }
-      renderSection(name, sectionDef);
+      renderSection(name, sectionDef, gen);
     }});
 
-    processQueue();
-  });
+    processQueue(gen);
+  }, gen);
 }
 
-function renderSection(name, def) {
+export function renderSection(name, def, gen) {
+  if (gen === undefined) gen = currentGen();
+  if (!isCurrent(gen)) return;
+
   // panel section — slides the visual panel in over the terminal
   if (def && def.type === 'panel') {
     if (openPanel(name, def)) return;
@@ -178,31 +192,32 @@ function renderSection(name, def) {
 
   // terminal section — type the content into the output queue
   outputEl.innerHTML = '';
-  state = 'HACKING';
+  view.state = 'HACKING';
   promptSpan.textContent = '';
   inputDispEl.textContent = '';
   cursorEl.style.visibility = 'hidden';
 
   if (def && def.type === 'terminal') {
-    def.content.forEach(item => hackQueue.push(item));
+    def.content.forEach(item => view.hackQueue.push(item));
   } else {
-    hackQueue.push(['err', `[!] section "${name.toLowerCase()}" not found`]);
+    view.hackQueue.push(['err', `[!] section "${name.toLowerCase()}" not found`]);
   }
-  hackQueue.push(null);
-  processQueue();
+  view.hackQueue.push(null);
+  processQueue(gen);
 }
 
 // ── SPLASH ───────────────────────────────────────────────────────────────────
-function showSplash() {
+export function showSplash() {
+  newRun();
   history.replaceState({view:'splash'}, '', location.pathname + location.search);
-  menuMode = false;
-  currentSection = null;
-  hackQueue = [];
-  if (hackTimer) { clearTimeout(hackTimer); hackTimer = null; }
+  view.menuMode = false;
+  view.currentSection = null;
+  view.hackQueue = [];
+  if (view.hackTimer) { clearTimeout(view.hackTimer); view.hackTimer = null; }
   outputEl.innerHTML = '';
-  inputBuffer = '';
+  view.inputBuffer = '';
   document.body.classList.add('splash');
-  state = 'IDLE';
+  view.state = 'IDLE';
   promptSpan.textContent = '';
   cursorEl.style.visibility = 'hidden';
 
@@ -244,7 +259,7 @@ function showSplash() {
           title.style.transform = `translate(${((Math.random()-0.5)*32).toFixed(0)}px,${((Math.random()-0.5)*6).toFixed(0)}px) skewX(${((Math.random()-0.5)*22).toFixed(1)}deg)`;
           title.style.filter = `brightness(${(0.3+Math.random()*2.5).toFixed(2)}) saturate(${rnd(1,13)}) hue-rotate(${rnd(0,360)}deg)`;
           title.style.textShadow = `${((Math.random()-0.5)*22).toFixed(0)}px 0 rgba(255,40,40,0.95),${((Math.random()-0.5)*22).toFixed(0)}px 0 rgba(40,40,255,0.95),0 0 32px rgba(255,204,0,1)`;
-          if (snd && Math.random() < 0.35) snd.glitch();
+          if (Math.random() < 0.35) snd.glitch();
           setTimeout(burst, rnd(30, 65));
         }
         burst();
@@ -266,11 +281,11 @@ function showSplash() {
   const bootEl = document.createElement('div');
   bootEl.className = 'menu-item splash-item';
   bootEl.textContent = '[ BOOT ]';
-  bootEl.addEventListener('mouseenter', () => { if (snd) snd.hover(); navFocus(0); });
+  bootEl.addEventListener('mouseenter', () => { snd.hover(); navFocus(0); });
   bootEl.addEventListener('click', () => {
     clearNav();
     document.body.classList.remove('splash');
-    state = 'BOOT';
+    view.state = 'BOOT';
     outputEl.innerHTML = '';
     promptSpan.textContent = '';
     cursorEl.style.visibility = 'hidden';
@@ -286,10 +301,10 @@ function showSplash() {
   const exitEl = document.createElement('div');
   exitEl.className = 'menu-item splash-item';
   exitEl.textContent = '[ EXIT ]';
-  exitEl.addEventListener('mouseenter', () => { if (snd) snd.hover(); navFocus(1); });
+  exitEl.addEventListener('mouseenter', () => { snd.hover(); navFocus(1); });
   exitEl.addEventListener('click', () => {
     clearNav();
-    window.open('https://www.google.com/search?q=kittens+gif', '_blank');
+    window.open('https://www.google.com/search?q=kittens+gif', '_blank', 'noopener');
   });
   wrap.appendChild(exitEl);
 
@@ -297,7 +312,7 @@ function showSplash() {
 
   // keyboard nav for splash — up/down between BOOT and EXIT
   clearNav();
-  navItems = [bootEl, exitEl];
-  navCols  = 1;
+  nav.items = [bootEl, exitEl];
+  nav.cols  = 1;
   navFocus(0);
 }

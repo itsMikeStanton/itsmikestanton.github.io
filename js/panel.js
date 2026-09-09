@@ -1,27 +1,27 @@
-'use strict';
+import { view } from './state.js';
+import { snd } from './audio.js';
+import { promptSpan, inputDispEl, cursorEl, PROMPT } from './terminal.js';
+import { clearNav, navFocus, initGridNav } from './nav.js';
+import { makeScrollbar } from './scrollbar.js';
+import { showMenu } from './menu.js';
 
 // ── CONTENT PANEL ENGINE ──────────────────────────────────────────────────────
 // Section data lives in js/sections/<name>.js and is loaded on demand.
-// Each section file calls registerSection(name, def). Two def shapes:
-//   { type:'panel',    title, sub, collections:[ {id,label,desc,path,cover,items} ] }
+// Each section file default-exports its def. Two def shapes:
+//   { type:'panel',    index:'art/index.json' }   ← manifest of {title, sub,
+//       collections:[ {id,label,desc,path,cover,count} ]}; each collection's
+//       items come from <path>/meta.json when it is opened
 //   { type:'terminal', content:[ ...queue items ] }
 const panelEl = document.getElementById('content-panel');
 
-const PANEL_SECTIONS = {};   // name → def (filled by section files)
-const _sectionLoaded = {};   // name → true once its <script> has run
+const _sectionCache = new Map();   // name → def|null, once imported
 
-function registerSection(name, def) {
-  PANEL_SECTIONS[name] = def;
-}
-
-// Inject js/sections/<name>.js once; done(def|null) fires when ready.
-function loadSection(name, done) {
-  if (_sectionLoaded[name]) { done(PANEL_SECTIONS[name] || null); return; }
-  const s = document.createElement('script');
-  s.src = `js/sections/${name.toLowerCase()}.js`;
-  s.onload  = () => { _sectionLoaded[name] = true; done(PANEL_SECTIONS[name] || null); };
-  s.onerror = () => { _sectionLoaded[name] = true; done(null); };
-  document.head.appendChild(s);
+// Import js/sections/<name>.js once; done(def|null) fires when ready.
+export function loadSection(name, done) {
+  if (_sectionCache.has(name)) { done(_sectionCache.get(name)); return; }
+  import(`./sections/${name.toLowerCase()}.js`)
+    .then(mod => { const def = mod.default || null; _sectionCache.set(name, def); done(def); })
+    .catch(() => { _sectionCache.set(name, null); done(null); });
 }
 
 // ── JSON MANIFEST FETCH ───────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ const _thumbObserver = new IntersectionObserver((entries, obs) => {
   });
 }, { rootMargin: '140px' });
 
-function revealThumb(container, src, label) {
+function revealThumb(container, src) {
   container.classList.add('img-pending');
   container._reveal = () => {
     const img = new Image();
@@ -208,7 +208,7 @@ function loadImageInto(container, src, label) {
   };
   draw(0);
 
-  fetchImageProgress(src, (p) => { draw(p); if (snd) snd.barTick(p); })
+  fetchImageProgress(src, (p) => { draw(p); snd.barTick(p); })
     .then(url => {
       const img = new Image();
       img.onload = () => {
@@ -218,9 +218,12 @@ function loadImageInto(container, src, label) {
         container.appendChild(canvas);
         // bytes are in — now resolve from blocks to crisp
         revealImage(canvas, img, 'contain', 210, {
-          onStep: (p) => { if (snd) snd.barTick(p); },
-          done:   () => { if (snd) snd.done(); },
+          onStep: (p) => { snd.barTick(p); },
+          done:   () => { snd.done(); },
         });
+        // revealImage rasterises the image into its own canvas synchronously
+        // above, so the blob is done being read by the time we get here
+        URL.revokeObjectURL(url);
       };
       img.src = url;
       img.alt = label;
@@ -236,17 +239,7 @@ function loadImageInto(container, src, label) {
 }
 
 // ── GRID BUILDER ──────────────────────────────────────────────────────────────
-function initGridNav(cards) {
-  clearNav();
-  navItems = cards;
-  if (cards.length) {
-    const firstTop = cards[0].getBoundingClientRect().top;
-    navCols = cards.filter(c => Math.abs(c.getBoundingClientRect().top - firstTop) < 2).length || 1;
-  }
-  navFocus(0);
-}
-
-// items: [{label, sub|tag/year, src(optional)}], onClick(item, i)
+// items: [{label, sub, src(optional)}], onClick(item, i)
 function buildGrid(items, onClick) {
   const grid = document.createElement('div');
   grid.className = 'panel-grid';
@@ -260,7 +253,7 @@ function buildGrid(items, onClick) {
     thumb.className = 'panel-thumb';
     if (item.src) {
       // reveal with the blocky enhance effect when scrolled into view
-      revealThumb(thumb, item.src, item.label);
+      revealThumb(thumb, item.src);
     } else {
       thumb.textContent = '[ img ]';
     }
@@ -273,10 +266,10 @@ function buildGrid(items, onClick) {
 
     const tagEl = document.createElement('div');
     tagEl.className = 'panel-tag';
-    tagEl.textContent = item.sub || `${item.tag || ''}  ${item.year || ''}`.trim();
+    tagEl.textContent = item.sub || '';
     card.appendChild(tagEl);
 
-    card.addEventListener('mouseenter', () => { if (snd) snd.hover(); navFocus(i); });
+    card.addEventListener('mouseenter', () => { snd.hover(); navFocus(i); });
     card.addEventListener('click', () => onClick(item, i));
     grid.appendChild(card);
     cards.push(card);
@@ -285,33 +278,64 @@ function buildGrid(items, onClick) {
   return { grid, cards };
 }
 
+// ── OVERLAY CHROME ────────────────────────────────────────────────────────────
+// header bar → back button → breadcrumb, shared by all three overlay levels.
+// crumbText omitted → no breadcrumb element (the root panel header has none).
+function buildOverlayChrome({ headerClass, backText, crumbText, onBack }) {
+  const hdr = document.createElement('div');
+  hdr.className = headerClass;
+
+  const backBtn = document.createElement('div');
+  backBtn.className = 'panel-close';
+  backBtn.textContent = backText;
+  backBtn.addEventListener('click', onBack);
+  backBtn.addEventListener('mouseenter', () => snd.hover());
+  hdr.appendChild(backBtn);
+
+  let crumb = null;
+  if (crumbText != null) {
+    crumb = document.createElement('div');
+    crumb.className = 'panel-detail-breadcrumb';
+    crumb.textContent = crumbText;
+    hdr.appendChild(crumb);
+  }
+
+  return { hdr, backBtn, crumb };
+}
+
+// hands keyboard nav back to the grid we are returning to
+function refocusGrid(scopeEl, sel) {
+  const grid = scopeEl.querySelector(sel);
+  if (grid) requestAnimationFrame(() => initGridNav(Array.from(grid.querySelectorAll('.panel-card'))));
+}
+
+function closeDetail(detail, collOverlay) {
+  detail.classList.remove('open');
+  snd.hover();
+  refocusGrid(collOverlay, '.panel-grid');
+}
+
+function closeCollection(overlay, rootEl) {
+  overlay.classList.remove('open');
+  setTimeout(() => overlay.remove(), 240);
+  snd.hover();
+  refocusGrid(rootEl, '.panel-scroll-body .panel-grid');
+}
+
 // ── COLLECTION OVERLAY ────────────────────────────────────────────────────────
 function openCollection(coll, rootEl) {
   clearNav();
 
   const overlay = document.createElement('div');
   overlay.className = 'panel-collection';
+  overlay._rootEl = rootEl;
 
-  const hdr = document.createElement('div');
-  hdr.className = 'panel-collection-header';
-
-  const backBtn = document.createElement('div');
-  backBtn.className = 'panel-close';
-  backBtn.textContent = '[ ← back ]';
-  backBtn.addEventListener('click', () => {
-    overlay.classList.remove('open');
-    setTimeout(() => overlay.remove(), 240);
-    if (snd) snd.hover();
-    const grid = rootEl.querySelector('.panel-scroll-body .panel-grid');
-    if (grid) requestAnimationFrame(() => initGridNav(Array.from(grid.querySelectorAll('.panel-card'))));
+  const { hdr, crumb } = buildOverlayChrome({
+    headerClass: 'panel-collection-header',
+    backText:    '[ ← back ]',
+    crumbText:   `${view.currentSection}  ›  ${coll.label}`,
+    onBack:      () => closeCollection(overlay, rootEl),
   });
-  backBtn.addEventListener('mouseenter', () => snd && snd.hover());
-  hdr.appendChild(backBtn);
-
-  const crumb = document.createElement('div');
-  crumb.className = 'panel-detail-breadcrumb';
-  crumb.textContent = `${currentSection}  ›  ${coll.label}`;
-  hdr.appendChild(crumb);
   overlay.appendChild(hdr);
 
   const body = document.createElement('div');
@@ -325,7 +349,7 @@ function openCollection(coll, rootEl) {
 
   function renderItems(items) {
     coll.items = items;
-    crumb.textContent = `${currentSection}  ›  ${coll.label}  ·  ${items.length} works`;
+    crumb.textContent = `${view.currentSection}  ›  ${coll.label}  ·  ${items.length} works`;
     const gridItems = items.map(it => ({
       ...it,
       sub: `${it.tag}  ${it.year}`,
@@ -354,7 +378,7 @@ function openCollection(coll, rootEl) {
 // ── DETAIL OVERLAY ────────────────────────────────────────────────────────────
 function openDetail(coll, idx, collOverlay) {
   clearNav();
-  if (snd) snd.hover();
+  snd.hover();
   const item = coll.items[idx];
 
   let detail = panelEl.querySelector('.panel-detail');
@@ -364,26 +388,14 @@ function openDetail(coll, idx, collOverlay) {
     panelEl.appendChild(detail);
   }
   detail.innerHTML = '';
+  detail._collOverlay = collOverlay;
 
-  const hdr = document.createElement('div');
-  hdr.className = 'panel-detail-header';
-
-  const backBtn = document.createElement('div');
-  backBtn.className = 'panel-close';
-  backBtn.textContent = '[ ← back ]';
-  backBtn.addEventListener('click', () => {
-    detail.classList.remove('open');
-    if (snd) snd.hover();
-    const grid = collOverlay.querySelector('.panel-grid');
-    if (grid) requestAnimationFrame(() => initGridNav(Array.from(grid.querySelectorAll('.panel-card'))));
+  const { hdr } = buildOverlayChrome({
+    headerClass: 'panel-detail-header',
+    backText:    '[ ← back ]',
+    crumbText:   `${view.currentSection}  ›  ${coll.label}  ›  ${item.label}  ·  ${idx + 1} / ${coll.items.length}`,
+    onBack:      () => closeDetail(detail, collOverlay),
   });
-  backBtn.addEventListener('mouseenter', () => snd && snd.hover());
-  hdr.appendChild(backBtn);
-
-  const crumb = document.createElement('div');
-  crumb.className = 'panel-detail-breadcrumb';
-  crumb.textContent = `${currentSection}  ›  ${coll.label}  ›  ${item.label}  ·  ${idx + 1} / ${coll.items.length}`;
-  hdr.appendChild(crumb);
   detail.appendChild(hdr);
 
   if (idx > 0) {
@@ -391,7 +403,7 @@ function openDetail(coll, idx, collOverlay) {
     prev.className = 'panel-detail-prev';
     prev.textContent = '◀';
     prev.addEventListener('click', () => openDetail(coll, idx - 1, collOverlay));
-    prev.addEventListener('mouseenter', () => snd && snd.hover());
+    prev.addEventListener('mouseenter', () => snd.hover());
     detail.appendChild(prev);
   }
   if (idx < coll.items.length - 1) {
@@ -399,52 +411,61 @@ function openDetail(coll, idx, collOverlay) {
     next.className = 'panel-detail-next';
     next.textContent = '▶';
     next.addEventListener('click', () => openDetail(coll, idx + 1, collOverlay));
-    next.addEventListener('mouseenter', () => snd && snd.hover());
+    next.addEventListener('mouseenter', () => snd.hover());
     detail.appendChild(next);
   }
 
   const content = document.createElement('div');
   content.className = 'panel-detail-content';
+  content.style.overflow = 'hidden';        // the CRT scrollbar owns scrolling
+
+  // the scroller is a child of content, not content itself, so the track we
+  // append to content stays put instead of scrolling away with the items
+  const scroller = document.createElement('div');
+  scroller.style.cssText = 'flex:1 1 auto; min-height:0; overflow:hidden; ' +
+                           'display:flex; flex-direction:column; gap:1em;';
+  content.appendChild(scroller);
 
   const imgEl = document.createElement('div');
   imgEl.className = 'panel-detail-img';
-  content.appendChild(imgEl);
+  scroller.appendChild(imgEl);
 
   const nameEl = document.createElement('div');
   nameEl.className = 'panel-detail-title';
   nameEl.textContent = item.label;
-  content.appendChild(nameEl);
+  scroller.appendChild(nameEl);
 
   const meta = document.createElement('div');
   meta.className = 'panel-detail-meta';
   meta.textContent = `${item.tag}  ·  ${item.year}`;
-  content.appendChild(meta);
+  scroller.appendChild(meta);
 
   detail.appendChild(content);
+  const sb = makeScrollbar(content, scroller);
 
   // load the full-res image with real progress feedback
   if (item.file) loadImageInto(imgEl, `${coll.path}/${item.file}`, item.label);
   else imgEl.textContent = '[ img ]';
 
-  requestAnimationFrame(() => requestAnimationFrame(() => detail.classList.add('open')));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    detail.classList.add('open');
+    sb.sync();
+  }));
 }
 
 // ── PANEL OPEN / CLOSE ────────────────────────────────────────────────────────
 // Called with a loaded panel def. Returns true if it rendered a panel.
-function openPanel(name, def) {
+export function openPanel(name, def) {
   if (!def || def.type !== 'panel') return false;
 
   panelEl.innerHTML = '';
 
-  const header = document.createElement('div');
-  header.className = 'panel-header';
-  const closeBtn = document.createElement('div');
-  closeBtn.className = 'panel-close';
-  closeBtn.textContent = '[ ✕ back ]';
-  closeBtn.addEventListener('click', closePanel);
-  closeBtn.addEventListener('mouseenter', () => snd && snd.hover());
-  header.appendChild(closeBtn);
-  panelEl.appendChild(header);
+  const { hdr } = buildOverlayChrome({
+    headerClass: 'panel-header',
+    backText:    '[ ✕ back ]',
+    onBack:      closePanel,
+  });
+  panelEl.appendChild(hdr);
 
   const scrollBody = document.createElement('div');
   scrollBody.className = 'panel-scroll-body';
@@ -465,10 +486,10 @@ function openPanel(name, def) {
 
   // builds the collection grid once the registry is available
   function renderCollections(meta) {
+    def._meta = meta;                       // whole manifest, so a re-open keeps title/sub
     if (meta.title) titleEl.textContent = meta.title;
     if (meta.sub)   subEl.textContent   = meta.sub;
     const collections = meta.collections || [];
-    def._collections = collections;
 
     const collItems = collections.map(c => ({
       label: c.label,
@@ -481,11 +502,9 @@ function openPanel(name, def) {
     requestAnimationFrame(() => initGridNav(cards));
   }
 
-  // inline collections (legacy) → render now; otherwise fetch the index manifest
-  if (def._collections) {
-    renderCollections({ collections: def._collections });
-  } else if (def.collections) {
-    renderCollections({ collections: def.collections });
+  // manifest already fetched once? re-render from the cache. otherwise fetch it
+  if (def._meta) {
+    renderCollections(def._meta);
   } else if (def.index) {
     const status = statusLine(`reading ${def.index} ...`);
     inner.appendChild(status);
@@ -497,14 +516,27 @@ function openPanel(name, def) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     panelEl.classList.add('open');
     promptSpan.textContent  = PROMPT;
-    inputDispEl.textContent = inputBuffer;
+    inputDispEl.textContent = view.inputBuffer;
     cursorEl.style.visibility = 'visible';
-    state = 'IDLE';
+    view.state = 'IDLE';
   }));
   return true;
 }
 
-function closePanel() {
+// Closes the topmost open overlay (detail → collection → panel).
+// Returns false when nothing was open, so the Escape handler can fall through.
+export function closeTopOverlay() {
+  const detail = panelEl.querySelector('.panel-detail.open');
+  if (detail) { closeDetail(detail, detail._collOverlay || panelEl); return true; }
+
+  const coll = panelEl.querySelector('.panel-collection.open');
+  if (coll) { closeCollection(coll, coll._rootEl || panelEl); return true; }
+
+  if (panelEl.classList.contains('open')) { closePanel(); return true; }
+  return false;
+}
+
+export function closePanel() {
   clearNav();
   panelEl.classList.remove('open');
   setTimeout(() => {

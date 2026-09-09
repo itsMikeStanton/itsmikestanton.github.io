@@ -1,7 +1,5 @@
-'use strict';
-
 // ── MUSIC SECTION ─────────────────────────────────────────────────────────────
-registerSection('MUSIC', {
+export default {
   type: 'terminal',
   content: [
     ['bright', '[ MUSIC ]'],
@@ -16,4 +14,4 @@ registerSection('MUSIC', {
     null,
     ['bright', '  — listen coming soon —'],
   ],
-});
+};

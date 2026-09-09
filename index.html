@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>TERMINAL</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="notquietly.com — a personal terminal-styled portfolio rendered as a CRT hacker terminal.">
+<title>notquietly</title>
+<link rel="preload" href="fonts/share-tech-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -47,17 +48,10 @@
   </div>
 </div>
 
-<script src="js/config.js"></script>
-<script src="js/audio.js"></script>
-<script src="js/sidebar.js"></script>
-<script src="js/terminal.js"></script>
-<script src="js/effects.js"></script>
-<script src="js/routines.js"></script>
-<script src="js/scrollbar.js"></script>
-<script src="js/panel.js"></script>
-<script src="js/menu.js"></script>
-<script src="js/main.js"></script>
-<!-- js/sections/<name>.js are loaded on demand by panel.js -->
+<input id="kbd" type="text" autocomplete="off" autocorrect="off" autocapitalize="off"
+       spellcheck="false" enterkeyhint="go" aria-hidden="true" tabindex="-1">
+
+<script type="module" src="js/main.js"></script>
 
 </body>
 </html>

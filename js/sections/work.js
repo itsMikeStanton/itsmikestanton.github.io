@@ -1,7 +1,5 @@
-'use strict';
-
 // ── WORK SECTION ──────────────────────────────────────────────────────────────
-registerSection('WORK', {
+export default {
   type: 'terminal',
   content: [
     ['bright', '[ WORK ]'],
@@ -17,4 +15,4 @@ registerSection('WORK', {
     null,
     ['bright', '  — portfolio coming soon —'],
   ],
-});
+};

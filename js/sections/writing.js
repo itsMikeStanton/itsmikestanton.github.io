@@ -1,7 +1,5 @@
-'use strict';
-
 // ── WRITING SECTION ───────────────────────────────────────────────────────────
-registerSection('WRITING', {
+export default {
   type: 'terminal',
   content: [
     ['bright', '[ WRITING ]'],
@@ -15,4 +13,4 @@ registerSection('WRITING', {
     null,
     ['bright', '  — archive coming soon —'],
   ],
-});
+};
