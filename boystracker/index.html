@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Photos</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 16px;
+  }
+  .grid {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  .grid a { display: block; }
+  .grid img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+    border-radius: 6px;
+    background: #f0f0f0;
+  }
+</style>
+</head>
+<body>
+<div class="grid">
+  <a href="IMG_6047.jpeg"><img src="IMG_6047.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+  <a href="IMG_6048.jpeg"><img src="IMG_6048.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+  <a href="IMG_6049.jpeg"><img src="IMG_6049.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+  <a href="IMG_6066.jpeg"><img src="IMG_6066.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+  <a href="IMG_6067.jpeg"><img src="IMG_6067.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+  <a href="IMG_6068.jpeg"><img src="IMG_6068.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+  <a href="IMG_6069.jpeg"><img src="IMG_6069.jpeg" alt="" width="1800" height="2400" loading="lazy"></a>
+</div>
+</body>
+</html>
